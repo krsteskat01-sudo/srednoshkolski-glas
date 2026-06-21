@@ -115,11 +115,22 @@ function Lightbox({ images, startIndex, onClose }) {
   )
 }
 
-// Мрежа на слики (1 = широка, 2 = рамна, 3-4 = решетка)
+// Форматира големина на датотека
+function fmtSize(bytes) {
+  if (!bytes) return ''
+  const kb = bytes / 1024
+  return kb < 1024 ? `${Math.round(kb)} KB` : `${(kb / 1024).toFixed(1)} MB`
+}
+
+// Мрежа на слики (1 = широка, 2 = рамна, 3-4 = решетка) + список документи
 export default function PostImages({ images, thumbnail = false }) {
   const [lightboxIndex, setLightboxIndex] = useState(null)
 
   if (!images || images.length === 0) return null
+
+  // Документите (PDF/DOC) ги одвојуваме од визуелните медиуми
+  const docs   = images.filter(m => m?.resourceType === 'raw')
+  const visuals = images.filter(m => m?.resourceType !== 'raw')
 
   const w = thumbnail ? 400 : 800
   const h = thumbnail ? 260 : 500
@@ -130,23 +141,24 @@ export default function PostImages({ images, thumbnail = false }) {
     borderRadius: 8,
     overflow: 'hidden',
     marginTop: 10,
-    gridTemplateColumns: images.length === 1 ? '1fr' : images.length === 2 ? '1fr 1fr' : '1fr 1fr',
-    gridTemplateRows:    images.length <= 2  ? 'auto'  : 'auto auto',
+    gridTemplateColumns: visuals.length === 1 ? '1fr' : '1fr 1fr',
+    gridTemplateRows:    visuals.length <= 2  ? 'auto'  : 'auto auto',
   }
 
-  const imgH = images.length === 1 ? (thumbnail ? 200 : 420) : (thumbnail ? 130 : 240)
+  const imgH = visuals.length === 1 ? (thumbnail ? 200 : 420) : (thumbnail ? 130 : 240)
 
   return (
     <>
+      {visuals.length > 0 && (
       <div style={gridStyle}>
-        {images.map((img, i) => {
+        {visuals.map((img, i) => {
           // При 3 слики, првата зазема цела левата колона
-          const style = images.length === 3 && i === 0
+          const style = visuals.length === 3 && i === 0
             ? { gridRow: 'span 2' }
             : {}
 
           // Едно видео на цела страница (не thumbnail) → вграден плеер
-          if (isVideo(img) && images.length === 1 && !thumbnail) {
+          if (isVideo(img) && visuals.length === 1 && !thumbnail) {
             return (
               <div key={img.publicId || i} style={{ ...style, overflow: 'hidden', borderRadius: 2, background: '#000' }}>
                 <video
@@ -199,11 +211,49 @@ export default function PostImages({ images, thumbnail = false }) {
           )
         })}
       </div>
+      )}
 
-      {/* Lightbox */}
+      {/* Прикачени документи (PDF, DOC...) — преземливи линкови */}
+      {docs.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
+          {docs.map((doc, i) => (
+            <a
+              key={doc.publicId || i}
+              href={doc.secureUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={e => e.stopPropagation()}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 10, textDecoration: 'none',
+                padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8,
+                background: 'var(--surface-2)', transition: 'border-color .15s, background .15s',
+              }}
+              onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--accent)'; e.currentTarget.style.background = 'var(--accent-dim)' }}
+              onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.background = 'var(--surface-2)' }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" style={{ width: 22, height: 22, flexShrink: 0 }}>
+                <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/>
+              </svg>
+              <span style={{ minWidth: 0, flex: 1 }}>
+                <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {doc.fileName || `Документ.${doc.format || 'pdf'}`}
+                </span>
+                <span style={{ fontSize: 11, color: 'var(--text-dim)', textTransform: 'uppercase' }}>
+                  {doc.format || 'фајл'}{doc.bytes ? ` · ${fmtSize(doc.bytes)}` : ''}
+                </span>
+              </span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="2" style={{ width: 16, height: 16, flexShrink: 0 }}>
+                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+            </a>
+          ))}
+        </div>
+      )}
+
+      {/* Lightbox (само за визуелни медиуми) */}
       {lightboxIndex !== null && (
         <Lightbox
-          images={images}
+          images={visuals}
           startIndex={lightboxIndex}
           onClose={() => setLightboxIndex(null)}
         />

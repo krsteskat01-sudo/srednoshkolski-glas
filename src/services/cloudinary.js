@@ -40,6 +40,33 @@ export async function uploadImage(file) {
   }
 }
 
+// Прикачување документ (PDF, DOC, DOCX...) преку Cloudinary raw upload
+// Враќа { publicId, secureUrl, format, bytes, resourceType:'raw', fileName }
+export async function uploadDocument(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('upload_preset', UPLOAD_PRESET)
+  formData.append('folder', 'posts')
+
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/raw/upload`, {
+    method: 'POST',
+    body: formData,
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err?.error?.message || 'Не успеа прикачувањето на документот.')
+  }
+  const data = await res.json()
+  return {
+    publicId:     data.public_id,
+    secureUrl:    data.secure_url,
+    format:       data.format || (file.name.split('.').pop() || '').toLowerCase(),
+    bytes:        data.bytes,
+    resourceType: 'raw',
+    fileName:     file.name,
+  }
+}
+
 // Прикачување видео преку Cloudinary unsigned upload (resource_type=video)
 // Враќа { publicId, secureUrl, width, height, format, bytes, duration, resourceType }
 export async function uploadVideo(file, onProgress) {
@@ -117,7 +144,10 @@ export function getThumbnailUrl(publicId, width = 480) {
 export async function deleteMedia(media = []) {
   const items = (Array.isArray(media) ? media : [])
     .filter(m => m?.publicId)
-    .map(m => ({ publicId: m.publicId, resourceType: m.resourceType === 'video' ? 'video' : 'image' }))
+    .map(m => ({
+      publicId: m.publicId,
+      resourceType: ['video', 'raw'].includes(m.resourceType) ? m.resourceType : 'image',
+    }))
   if (items.length === 0) return { ok: true, skipped: true }
 
   try {

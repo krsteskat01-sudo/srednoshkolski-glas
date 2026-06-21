@@ -197,15 +197,17 @@ export async function createPost({ forumId, forumSlug, forumName, title, body, a
 
   const postRef = doc(collection(db, 'posts'))
 
-  // Ги зачувуваме само безбедните полиња од секоја слика/видео
+  // Ги зачувуваме само безбедните полиња од секоја слика/видео/документ
+  const allowedTypes = ['image', 'video', 'raw']
   const cleanImages = images.map(img => ({
     publicId:     img.publicId,
     secureUrl:    img.secureUrl,
     width:        img.width  ?? 0,
     height:       img.height ?? 0,
     format:       img.format ?? '',
-    resourceType: img.resourceType === 'video' ? 'video' : 'image',
+    resourceType: allowedTypes.includes(img.resourceType) ? img.resourceType : 'image',
     duration:     img.duration ?? 0,
+    fileName:     img.fileName ?? '',
   }))
 
   const postData = {

@@ -2,19 +2,23 @@
 // Користи Cloudinary unsigned upload (без плаќање за Firebase Storage)
 
 import { useRef, useState } from 'react'
-import { uploadImage, uploadVideo, getThumbnailUrl, getVideoPoster } from '../services/cloudinary'
+import { uploadImage, uploadVideo, uploadDocument, getThumbnailUrl, getVideoPoster } from '../services/cloudinary'
 
 const MAX_FILES   = 4
 const MAX_IMG_MB  = 12
 const MAX_VID_MB  = 100
-// Прифаќаме било кој формат на слика/видео (вклучно HEIC од iPhone, AVIF, MOV...).
-// Cloudinary ги конвертира при доставување. Класифицираме по MIME типот.
-const ACCEPT = 'image/*,video/*,.heic,.heif'
+const MAX_DOC_MB  = 20
+// Прифаќаме слики, видеа и документи (PDF, DOC, DOCX, PPT, XLS, TXT).
+// Cloudinary ги обработува; класифицираме по MIME типот / екстензијата.
+const ACCEPT = 'image/*,video/*,.heic,.heif,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt'
 
 const isImageFile = (f) => (f.type || '').startsWith('image/') ||
   /\.(jpe?g|png|gif|webp|avif|heic|heif|bmp|tiff?)$/i.test(f.name || '')
 const isVideoFile = (f) => (f.type || '').startsWith('video/') ||
   /\.(mp4|mov|webm|m4v|avi|mkv|3gp|quicktime)$/i.test(f.name || '')
+const isDocFile = (f) =>
+  /\.(pdf|docx?|pptx?|xlsx?|txt|odt|rtf)$/i.test(f.name || '') ||
+  /(pdf|msword|officedocument|ms-excel|ms-powerpoint|text\/plain)/i.test(f.type || '')
 
 // `images` останува името на пропот за компатибилност — но содржи слики и видеа
 export default function ImageUploader({ images, onChange }) {
@@ -33,9 +37,11 @@ export default function ImageUploader({ images, onChange }) {
     for (const file of toUpload) {
       const isVid = isVideoFile(file)
       const isImg = isImageFile(file)
-      if (!isImg && !isVid) { setError('Дозволени се само слики и видеа.'); return }
+      const isDoc = isDocFile(file)
+      if (!isImg && !isVid && !isDoc) { setError('Дозволени се слики, видеа и документи (PDF, DOC...).'); return }
       if (isVid && file.size > MAX_VID_MB * 1024 * 1024) { setError(`Видеото е преголемо. Максимум ${MAX_VID_MB} MB.`); return }
-      if (isImg && !isVid && file.size > MAX_IMG_MB * 1024 * 1024) { setError(`Сликата е преголема. Максимум ${MAX_IMG_MB} MB.`); return }
+      if (isDoc && file.size > MAX_DOC_MB * 1024 * 1024) { setError(`Документот е преголем. Максимум ${MAX_DOC_MB} MB.`); return }
+      if (isImg && !isVid && !isDoc && file.size > MAX_IMG_MB * 1024 * 1024) { setError(`Сликата е преголема. Максимум ${MAX_IMG_MB} MB.`); return }
     }
 
     setUploading(true)
@@ -45,6 +51,8 @@ export default function ImageUploader({ images, onChange }) {
       for (const file of toUpload) {
         if (isVideoFile(file)) {
           uploaded.push({ ...(await uploadVideo(file, setProgress)), resourceType: 'video' })
+        } else if (isDocFile(file)) {
+          uploaded.push(await uploadDocument(file))
         } else {
           uploaded.push({ ...(await uploadImage(file)), resourceType: 'image' })
         }
@@ -76,14 +84,29 @@ export default function ImageUploader({ images, onChange }) {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
           {images.map((item, i) => {
             const isVid = item.resourceType === 'video'
-            const thumb = isVid ? getVideoPoster(item.publicId, 120) : getThumbnailUrl(item.publicId, 120)
+            const isDoc = item.resourceType === 'raw'
             return (
               <div key={item.publicId} style={{ position: 'relative', flexShrink: 0 }}>
+                {isDoc ? (
+                  <div style={{
+                    width: 90, height: 68, borderRadius: 6, border: '1px solid var(--border)',
+                    background: 'var(--surface-2)', display: 'flex', flexDirection: 'column',
+                    alignItems: 'center', justifyContent: 'center', gap: 3, padding: 4, textAlign: 'center',
+                  }}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" style={{ width: 22, height: 22 }}>
+                      <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/>
+                    </svg>
+                    <span style={{ fontSize: 9, color: 'var(--text-muted)', maxWidth: 84, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {item.fileName || `${item.format?.toUpperCase()} документ`}
+                    </span>
+                  </div>
+                ) : (
                 <img
-                  src={thumb}
+                  src={isVid ? getVideoPoster(item.publicId, 120) : getThumbnailUrl(item.publicId, 120)}
                   alt={isVid ? `Видео ${i + 1}` : `Слика ${i + 1}`}
                   style={{ width: 90, height: 68, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border)', display: 'block' }}
                 />
+                )}
                 {isVid && (
                   <span style={{
                     position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -158,10 +181,10 @@ export default function ImageUploader({ images, onChange }) {
                 <polyline points="21 15 16 10 5 21"/>
               </svg>
               <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: 0 }}>
-                Кликни или влечи слика/видео овде
+                Кликни или влечи слика, видео или документ овде
               </p>
               <p style={{ fontSize: 10, color: 'var(--text-dim)', margin: '3px 0 0' }}>
-                Слики до {MAX_IMG_MB}MB · видеа до {MAX_VID_MB}MB · уште {MAX_FILES - images.length}
+                Слики {MAX_IMG_MB}MB · видеа {MAX_VID_MB}MB · PDF/DOC {MAX_DOC_MB}MB · уште {MAX_FILES - images.length}
               </p>
             </>
           )}

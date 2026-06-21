@@ -1,0 +1,274 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isLoggedIn() {
+      return request.auth != null;
+    }
+
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isOwner(uid) {
+      return isLoggedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isLoggedIn() && request.auth.token.role == 'admin';
+    }
+
+    function onboardingComplete() {
+      return me().get('onboardingComplete', false) == true || me().get('pseudonym', '') != '';
+    }
+
+    function canWrite() {
+      return isLoggedIn()
+        && onboardingComplete()
+        && !me().get('isBanned', false);
+    }
+
+    function publicPost() {
+      return resource.data.visibility == 'public' || resource.data.isPublic == true;
+    }
+
+    function publicComment() {
+      return resource.data.visibility == 'public';
+    }
+
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if isOwner(userId)
+        && request.resource.data.get('role', 'user') == 'user'
+        && !('sanctions' in request.resource.data);
+      allow update: if isOwner(userId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'sanctions', 'isBanned']);
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /admins/{userId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /schools/{schoolId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /forums/{forumId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /posts/{postId} {
+      allow read: if publicPost() || isAdmin();
+
+      allow create: if canWrite()
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.isDeleted == false
+        && request.resource.data.visibility == 'public'
+        && request.resource.data.isPublic == true
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 3
+        && request.resource.data.title.size() <= 200
+        && request.resource.data.body is string
+        && request.resource.data.body.size() > 0
+        && request.resource.data.forumId is string
+        && request.resource.data.forumSlug is string
+        && request.resource.data.attachments.size() == 0
+        && request.resource.data.embeds.size() == 0;
+
+      allow update: if isAdmin();
+      allow update: if isOwner(resource.data.authorId)
+        && canWrite()
+        && changedOnly(['title', 'body', 'mentions', 'attachments', 'embeds', 'links', 'editedAt', 'editedBy', 'updatedAt'])
+        && request.resource.data.authorId == resource.data.authorId
+        && request.resource.data.visibility == resource.data.visibility
+        && request.resource.data.isDeleted == resource.data.isDeleted;
+      allow update: if canWrite()
+        && changedOnly(['commentCount', 'lastActivityAt', 'updatedAt']);
+      allow update: if canWrite()
+        && changedOnly(['upvoteCount', 'score', 'updatedAt']);
+      allow update: if canWrite()
+        && changedOnly(['reactionCounts', 'updatedAt']);
+      allow update: if changedOnly(['viewCount', 'updatedAt']);
+      allow update: if isOwner(resource.data.authorId)
+        && canWrite()
+        && changedOnly(['isDeleted', 'deletedBy', 'deletedByRole', 'deletedAt', 'updatedAt'])
+        && request.resource.data.deletedBy == request.auth.uid
+        && request.resource.data.deletedByRole == 'author';
+
+      // Трајно бришење: авторот на постот или админ.
+      allow delete: if isAdmin() || isOwner(resource.data.authorId);
+    }
+
+    match /comments/{commentId} {
+      allow read: if publicComment() || isAdmin();
+
+      allow create: if canWrite()
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.isDeleted == false
+        && request.resource.data.visibility == 'public'
+        && request.resource.data.threadId is string
+        && request.resource.data.body is string
+        && request.resource.data.body.size() > 0
+        && request.resource.data.attachments.size() == 0
+        && request.resource.data.embeds.size() == 0;
+
+      allow update: if isAdmin();
+      allow update: if isOwner(resource.data.authorId)
+        && canWrite()
+        && changedOnly(['body', 'mentions', 'attachments', 'embeds', 'links', 'editedAt', 'editedBy', 'updatedAt'])
+        && request.resource.data.authorId == resource.data.authorId
+        && request.resource.data.visibility == resource.data.visibility
+        && request.resource.data.isDeleted == resource.data.isDeleted;
+      allow update: if canWrite()
+        && changedOnly(['upvoteCount', 'score', 'updatedAt']);
+      allow update: if isOwner(resource.data.authorId)
+        && canWrite()
+        && changedOnly(['isDeleted', 'deletedBy', 'deletedByRole', 'deletedAt', 'updatedAt'])
+        && request.resource.data.deletedBy == request.auth.uid
+        && request.resource.data.deletedByRole == 'author';
+      allow update: if isAdmin()
+        && changedOnly(['isDeleted', 'deletedBy', 'deletedByRole', 'deletedAt', 'updatedAt']);
+
+      // Трајно бришење: авторот на коментарот, админ, или авторот на постот
+      // (за каскадно бришење кога се брише дискусијата).
+      allow delete: if isAdmin()
+        || isOwner(resource.data.authorId)
+        || (isLoggedIn() && exists(/databases/$(database)/documents/posts/$(resource.data.threadId))
+            && get(/databases/$(database)/documents/posts/$(resource.data.threadId)).data.authorId == request.auth.uid);
+    }
+
+    match /votes/{voteId} {
+      allow read: if isLoggedIn() && resource.data.userId == request.auth.uid;
+      allow read: if isAdmin();
+      allow create: if canWrite()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.targetType in ['post', 'comment']
+        && request.resource.data.targetId is string
+        && request.resource.data.voteType == 'upvote'
+        && voteId == request.auth.uid + '_' + request.resource.data.targetType + '_' + request.resource.data.targetId;
+      allow update: if false;
+      allow delete: if isLoggedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /reactions/{reactionId} {
+      allow read: if isLoggedIn() && resource.data.userId == request.auth.uid;
+      allow read: if isAdmin();
+      allow create: if canWrite()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.postId is string
+        && request.resource.data.type in ['like', 'love', 'haha', 'wow', 'sad', 'angry']
+        && reactionId == request.auth.uid + '_' + request.resource.data.postId;
+      allow update: if canWrite()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.type in ['like', 'love', 'haha', 'wow', 'sad', 'angry'];
+      allow delete: if isLoggedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /followedThreads/{followId} {
+      allow read: if isLoggedIn() && resource.data.userId == request.auth.uid;
+      allow create: if canWrite()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.threadId is string
+        && followId == request.auth.uid + '_' + request.resource.data.threadId;
+      allow update: if false;
+      allow delete: if isLoggedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /savedPosts/{savedId} {
+      allow read: if isLoggedIn() && resource.data.userId == request.auth.uid;
+      allow create: if canWrite() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isLoggedIn() && resource.data.userId == request.auth.uid;
+      allow update: if false;
+    }
+
+    match /notifications/{notifId} {
+      // Само примачот ги чита своите известувања.
+      allow read: if isLoggedIn() && resource.data.recipientId == request.auth.uid;
+      // Кој било најавен корисник може да создаде известување за друг,
+      // но мора да биде самиот тој „actor" и да започне непрочитано.
+      allow create: if canWrite()
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.recipientId is string
+        && request.resource.data.recipientId != request.auth.uid
+        && request.resource.data.type in ['reply', 'mention', 'reaction']
+        && request.resource.data.read == false;
+      // Само примачот може да го означи како прочитано (без други измени).
+      allow update: if isLoggedIn()
+        && resource.data.recipientId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if isLoggedIn() && resource.data.recipientId == request.auth.uid;
+    }
+
+    match /reports/{reportId} {
+      allow read: if isAdmin();
+      allow create: if canWrite()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.targetType in ['post', 'comment']
+        && request.resource.data.targetId is string
+        && request.resource.data.reason in ['Spam', 'Навредлива содржина', 'Дезинформации', 'Несоодветна содржина за возраст', 'Друго'];
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /moderationActions/{actionId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /warnings/{warningId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /bans/{banId} {
+      allow read, create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /actionLog/{logId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /events/{eventId} {
+      // Секој (вклучно гости) ги чита само одобрените настани.
+      // Админ ги гледа сите (за редот за преглед).
+      allow read: if resource.data.status == 'approved' || isAdmin();
+
+      // Најавен корисник може да предложи настан (секогаш како 'pending').
+      allow create: if canWrite()
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 3
+        && request.resource.data.title.size() <= 120
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && request.resource.data.link is string
+        && request.resource.data.link.size() > 0
+        && request.resource.data.startAt is timestamp;
+
+      // Само админ одобрува / одбива.
+      allow update: if isAdmin()
+        && request.resource.data.status in ['approved', 'rejected'];
+      allow delete: if isAdmin();
+    }
+
+    match /attachments/{attachmentId} {
+      allow read: if true;
+      allow create: if canWrite() && request.resource.data.uploadedBy == request.auth.uid;
+      allow delete: if isLoggedIn() && resource.data.uploadedBy == request.auth.uid;
+      allow delete: if isAdmin();
+      allow update: if false;
+    }
+  }
+}
